@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
@@ -57,6 +57,9 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         # asks which entry a code belongs to.
         self.known_codes: frozenset[str] = frozenset()
         self.delivered: list[dict[str, Any]] = []
+        # id(parcel) -> the code its contents are stored under, rebuilt every
+        # poll so the store can be re-read into the published parcels later.
+        self._parcel_codes: dict[int, str] = {}
         self._current_tier_minutes = 10
         self._delivered_codes: set[str] = set()
         self._refresh_lock = asyncio.Lock()
@@ -73,6 +76,17 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         # ``None`` until the first successful mail fetch, so a restart does not
         # announce every letter that was already in the dashboard.
         self._known_letter_ids: set[str] | None = None
+
+    @callback
+    def async_reapply_contents(self) -> None:
+        """Re-read the contents store into the published parcels, without a poll."""
+        for parcel in [*(self.data or []), *self.delivered]:
+            parcel["contents"] = None
+            code = self._parcel_codes.get(id(parcel), parcel.get("barcode") or "")
+            user_value = self.contents_store.get(code) if code else None
+            if user_value is not None:
+                parcel["contents"] = user_value
+        self.async_update_listeners()
 
     @property
     def current_tier_minutes(self) -> int:
@@ -244,6 +258,7 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             if self._last_good:
                 return self._last_good
             raise UpdateFailed(str(err)) from err
+        self._parcel_codes = {}
         seen: set[str] = set()
         first_by_code: dict[str, dict[str, Any]] = {}
         parcels: list[dict[str, Any]] = []
@@ -261,6 +276,7 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 row, tz=dt_util.get_default_time_zone()
             )
             if code:
+                self._parcel_codes[id(parcel)] = code
                 user_value = self.contents_store.get(code)
                 if user_value is not None:
                     parcel["contents"] = user_value

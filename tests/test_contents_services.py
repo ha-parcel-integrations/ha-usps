@@ -203,16 +203,17 @@ async def test_update_contents_works_for_a_code_that_is_not_tracked(hass):
     assert entry.options[CONF_PARCELS] == [{CONF_TRACKING_CODE: API_CODE}]
 
 
-async def test_update_contents_refreshes_only_when_something_changed(hass):
-    await _setup(hass, [API_CODE])
+async def test_update_contents_reapplies_only_when_something_changed(hass):
+    entry = await _setup(hass, [API_CODE])
+    coordinator = entry.runtime_data.coordinator
     data = {CONF_TRACKING_CODE: API_CODE, "contents": "Running shoes"}
-    with patch.object(USPSCoordinator, "async_request_refresh", AsyncMock()) as r:
+    with patch.object(coordinator, "async_update_listeners") as notify:
         await _call(hass, "update_contents", data)
-        assert r.await_count == 1
+        assert notify.call_count == 1
         await _call(hass, "update_contents", data)
-        assert r.await_count == 1
+        assert notify.call_count == 1
         await _call(hass, "update_contents", {CONF_TRACKING_CODE: UNTRACKED})
-        assert r.await_count == 1
+        assert notify.call_count == 1
 
 
 async def test_an_unchanged_value_writes_nothing(hass):
@@ -286,13 +287,15 @@ async def test_track_parcel_replaces_and_clears_contents_of_a_tracked_code(hass)
     assert entry.options[CONF_PARCELS] == [{CONF_TRACKING_CODE: API_CODE}]
 
 
-async def test_track_parcel_unchanged_contents_requests_no_refresh(hass):
-    await _setup(hass, [API_CODE])
+async def test_track_parcel_unchanged_contents_reapplies_nothing(hass):
+    entry = await _setup(hass, [API_CODE])
     data = {CONF_TRACKING_CODE: API_CODE, "contents": "Running shoes"}
-    with patch.object(USPSCoordinator, "async_request_refresh", AsyncMock()) as r:
+    with patch.object(
+        entry.runtime_data.coordinator, "async_update_listeners"
+    ) as notify:
         await _call(hass, "track_parcel", data)
         await _call(hass, "track_parcel", data)
-    assert r.await_count == 1
+    assert notify.call_count == 1
 
 
 async def test_track_parcel_with_contents_needs_a_loaded_hub(hass):
@@ -642,3 +645,198 @@ async def test_an_api_entry_after_informed_delivery_registers_the_hub_services(h
 
     assert hass.services.has_service(DOMAIN, "track_parcel")
     assert hass.services.has_service(DOMAIN, "untrack_parcel")
+
+
+# ---------------------------------------------------------------------------
+# a contents change never polls USPS
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _no_poll():
+    """Fail the test when anything asks USPS for data."""
+    with (
+        patch.object(USPSCoordinator, "async_request_refresh", AsyncMock()) as api_r,
+        patch.object(
+            InformedDeliveryCoordinator, "async_request_refresh", AsyncMock()
+        ) as id_r,
+        patch(API_GET, new=AsyncMock()) as api_get,
+        patch(ID_PACKAGES, new=AsyncMock()) as packages,
+        patch(ID_MAIL, new=AsyncMock()) as mail,
+    ):
+        yield
+        for mock in (api_r, id_r, api_get, packages, mail):
+            assert mock.await_count == 0
+
+
+async def _quiet_call(hass, service, data):
+    with _no_poll():
+        await hass.services.async_call(DOMAIN, service, data, blocking=True)
+        await hass.async_block_till_done()
+
+
+async def test_update_contents_does_not_poll_an_api_entry(hass):
+    entry = await _setup(hass, [API_CODE])
+    await _quiet_call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: API_CODE, "contents": "Running shoes"},
+    )
+    assert _contents(entry, API_CODE) == "Running shoes"
+
+
+async def test_update_contents_does_not_poll_an_informed_delivery_entry(hass):
+    entry = await _setup_id(hass)
+    await _quiet_call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: ID_CODE, "contents": "Running shoes"},
+    )
+    assert _contents(entry, ID_CODE) == "Running shoes"
+
+
+async def test_track_parcel_does_not_poll_for_a_tracked_code(hass):
+    entry = await _setup(hass, [API_CODE])
+    await _quiet_call(
+        hass,
+        "track_parcel",
+        {CONF_TRACKING_CODE: API_CODE, "contents": "Running shoes"},
+    )
+    assert _contents(entry, API_CODE) == "Running shoes"
+
+
+async def test_clearing_a_code_no_entry_lists_notifies_nobody(hass):
+    api = await _setup(hass, [API_CODE])
+    informed = await _setup_id(hass)
+    with (
+        patch.object(api.runtime_data.coordinator, "async_update_listeners") as one,
+        patch.object(
+            informed.runtime_data.coordinator, "async_update_listeners"
+        ) as two,
+    ):
+        await _quiet_call(
+            hass,
+            "update_contents",
+            {CONF_TRACKING_CODE: UNTRACKED, "entry_id": api.entry_id},
+        )
+    assert one.call_count == 0
+    assert two.call_count == 0
+
+
+async def test_each_real_change_notifies_once(hass):
+    informed = await _setup_id(hass)
+    with patch.object(
+        informed.runtime_data.coordinator, "async_update_listeners"
+    ) as notify:
+        shoes = {CONF_TRACKING_CODE: ID_CODE, "contents": "Running shoes"}
+        await _quiet_call(hass, "update_contents", shoes)
+        assert notify.call_count == 1
+        await _quiet_call(hass, "update_contents", shoes)
+        assert notify.call_count == 1
+        await _quiet_call(
+            hass,
+            "update_contents",
+            {CONF_TRACKING_CODE: ID_CODE, "contents": "Winter socks"},
+        )
+        assert notify.call_count == 2
+        await _quiet_call(hass, "update_contents", {CONF_TRACKING_CODE: ID_CODE})
+        assert notify.call_count == 3
+        await _quiet_call(hass, "update_contents", {CONF_TRACKING_CODE: ID_CODE})
+        assert notify.call_count == 3
+
+
+async def test_two_entries_listing_the_code_are_both_reapplied_without_a_poll(hass):
+    api = await _setup(hass, [ID_CODE])
+    informed = await _setup_id(hass)
+    await _quiet_call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: ID_CODE, "contents": "Running shoes"},
+    )
+    assert _contents(api, ID_CODE) == "Running shoes"
+    assert _contents(informed, ID_CODE) == "Running shoes"
+
+
+async def test_reapply_reaches_delivered_parcels(hass):
+    entry = await _setup_id(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _quiet_call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: ID_DELIVERED_CODE, "contents": "Winter socks"},
+    )
+    assert coordinator.delivered[0]["contents"] == "Winter socks"
+    await _quiet_call(hass, "update_contents", {CONF_TRACKING_CODE: ID_DELIVERED_CODE})
+    assert coordinator.delivered[0]["contents"] is None
+
+
+async def test_api_reapply_reaches_delivered_parcels(hass):
+    entry = await _setup(hass, [API_CODE])
+    coordinator = entry.runtime_data.coordinator
+    delivered = {"barcode": API_CODE, "contents": None, "delivered": True}
+    coordinator.delivered = [delivered]
+    coordinator._parcel_codes[id(delivered)] = API_CODE
+    coordinator.contents_store.async_set(API_CODE, "Winter socks")
+
+    coordinator.async_reapply_contents()
+
+    assert delivered["contents"] == "Winter socks"
+
+
+async def test_a_barcode_less_parcel_keeps_its_contents_after_reapply_and_a_poll(
+    hass,
+):
+    entry = await _setup(hass, [API_CODE])
+    coordinator = entry.runtime_data.coordinator
+    coordinator.contents_store.async_set(API_CODE, "Running shoes")
+
+    with patch(API_GET, new=AsyncMock(return_value={"trackingNumber": ""})):
+        coordinator.data = await coordinator._async_update_data()
+        assert not coordinator.data[0]["barcode"]
+        assert coordinator.data[0]["contents"] == "Running shoes"
+        coordinator.async_reapply_contents()
+        assert coordinator.data[0]["contents"] == "Running shoes"
+        coordinator.data = await coordinator._async_update_data()
+        assert coordinator.data[0]["contents"] == "Running shoes"
+
+
+async def test_a_response_with_another_barcode_keeps_the_text_after_reapply(hass):
+    entry = await _setup(hass, [API_CODE])
+    coordinator = entry.runtime_data.coordinator
+    coordinator.contents_store.async_set(API_CODE, "Running shoes")
+
+    with patch(API_GET, new=AsyncMock(return_value=await _api_payload(UNTRACKED))):
+        coordinator.data = await coordinator._async_update_data()
+
+    assert coordinator.data[0]["barcode"] == UNTRACKED
+    coordinator.async_reapply_contents()
+    assert coordinator.data[0]["contents"] == "Running shoes"
+
+
+async def test_informed_delivery_reapply_keeps_a_code_less_row_untouched(hass):
+    entry = await _setup_id(hass, [{"deliveryInfo": {"statusCategory": "In Transit"}}])
+    coordinator = entry.runtime_data.coordinator
+    coordinator.async_reapply_contents()
+    assert coordinator.data[0]["contents"] is None
+
+
+async def test_each_real_change_notifies_once_on_an_api_entry(hass):
+    entry = await _setup(hass, [API_CODE])
+    with patch.object(
+        entry.runtime_data.coordinator, "async_update_listeners"
+    ) as notify:
+        shoes = {CONF_TRACKING_CODE: API_CODE, "contents": "Running shoes"}
+        await _quiet_call(hass, "update_contents", shoes)
+        assert notify.call_count == 1
+        await _quiet_call(hass, "update_contents", shoes)
+        assert notify.call_count == 1
+        await _quiet_call(
+            hass,
+            "update_contents",
+            {CONF_TRACKING_CODE: API_CODE, "contents": "Winter socks"},
+        )
+        assert notify.call_count == 2
+        await _quiet_call(hass, "update_contents", {CONF_TRACKING_CODE: API_CODE})
+        assert notify.call_count == 3
+        await _quiet_call(hass, "update_contents", {CONF_TRACKING_CODE: API_CODE})
+        assert notify.call_count == 3

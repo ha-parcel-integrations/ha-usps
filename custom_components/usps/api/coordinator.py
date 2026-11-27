@@ -17,7 +17,7 @@ import logging
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -160,6 +160,9 @@ class USPSCoordinator(DataUpdateCoordinator[list[dict]]):
         # asks which entry a code belongs to.
         self.known_codes: frozenset[str] = frozenset()
         self.delivered: list[dict] = []
+        # id(parcel) -> the code its contents are stored under, rebuilt every
+        # poll so the store can be re-read into the published parcels later.
+        self._parcel_codes: dict[int, str] = {}
         # tracking_code -> last successful raw payload, so a transient fetch
         # failure or a not-found blip keeps the parcel visible instead of
         # dropping its sensor. Lives for the integration's lifetime (resets on
@@ -198,6 +201,17 @@ class USPSCoordinator(DataUpdateCoordinator[list[dict]]):
         if user_value is not None:
             parcel["contents"] = user_value
         return parcel
+
+    @callback
+    def async_reapply_contents(self) -> None:
+        """Re-read the contents store into the published parcels, without a poll."""
+        for parcel in [*(self.data or []), *self.delivered]:
+            parcel["contents"] = None
+            self._apply_contents(
+                parcel,
+                self._parcel_codes.get(id(parcel), parcel.get("barcode") or ""),
+            )
+        self.async_update_listeners()
 
     @property
     def current_tier_minutes(self) -> int | None:
@@ -367,6 +381,7 @@ class USPSCoordinator(DataUpdateCoordinator[list[dict]]):
             )
             for code, raw in raws_by_code.items()
         ]
+        self._parcel_codes = {id(parcel): code for code, parcel in entries}
         self.known_codes = frozenset(
             normalize_code(value)
             for code, parcel in entries
