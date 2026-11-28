@@ -133,8 +133,11 @@ def async_setup_services(hass: HomeAssistant, *, hub: bool = True) -> None:
     async def _untrack(call: ServiceCall) -> None:
         tracking_code = normalize_tracking_code(call.data[CONF_TRACKING_CODE])
         entry = _resolve_entry(hass, call.data.get(CONF_ENTRY_ID))
-        if (store := _contents_store(entry)) is not None:
-            store.async_set(tracking_code, None)
+        if (store := _contents_store(entry)) is None:
+            # Not loaded: clear the file, or the text returns on a re-track.
+            store = ContentsStore(hass, entry.entry_id)
+            await store.async_load()
+        store.async_set(tracking_code, None)
         current = entry.options.get(CONF_PARCELS, [])
         kept = [p for p in current if p[CONF_TRACKING_CODE] != tracking_code]
         if len(kept) != len(current):
