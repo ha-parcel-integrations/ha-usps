@@ -62,6 +62,7 @@ Each config entry uses one source; you can add both.
 
 Informed Delivery covers both packages and [scanned letter mail](#letter-mail). Sending parcels is not supported.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (recommended)
@@ -77,6 +78,7 @@ Or click the button below to open it directly in the Marketplace:
 ### Manual
 
 Copy `custom_components/usps` into your `config/custom_components/` folder and restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
