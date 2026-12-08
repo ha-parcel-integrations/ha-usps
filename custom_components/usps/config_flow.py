@@ -51,10 +51,18 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
+
 # USPS Business Tracking issues a Consumer Key/Secret pair, exchanged for a
 # client_credentials access token — not a single opaque key.
 _API_SCHEMA = vol.Schema(
-    {vol.Required(CONF_CONSUMER_KEY): str, vol.Required(CONF_CONSUMER_SECRET): str}
+    {
+        vol.Required(CONF_CONSUMER_KEY): str,
+        vol.Required(CONF_CONSUMER_SECRET): _PASSWORD_SELECTOR,
+    }
 )
 _INFORMED_SCHEMA = vol.Schema(
     {
