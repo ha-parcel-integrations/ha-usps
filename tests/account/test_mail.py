@@ -10,6 +10,7 @@ from custom_components.usps.api.client import USPSApiError
 from custom_components.usps.const import (
     CONF_CONSUMER_KEY,
     CONF_CONSUMER_SECRET,
+    CONF_HIDE_PROMOTIONS,
     CONF_REFRESH_TOKEN,
     CONF_SOURCE,
     DOMAIN,
@@ -30,8 +31,16 @@ SECOND_PIECE = {
 }
 
 
-def _entry(hass):
+PROMOTION_PIECE = {
+    "mailpieceID": "MP-9",
+    "pieceType": "PseudoScan",
+    "image": {"links": [{"href": "/images/promotion.jpg"}]},
+}
+
+
+def _entry(hass, options=None):
     entry = MockConfigEntry(
+        options=options or {},
         domain=DOMAIN,
         data={
             CONF_SOURCE: SOURCE_INFORMED_DELIVERY,
@@ -266,3 +275,72 @@ async def test_a_scan_usps_cannot_serve_leaves_the_image_empty(hass, hass_client
         response = await client.get("/api/image_proxy/image.usps_letter_example_bank")
     assert response.status == 500
     assert hass.states.get("image.usps_letter_example_bank") is not None
+
+
+async def test_promotions_are_shown_by_default(hass):
+    entry = _entry(hass)
+    await _setup(hass, entry, mail={"mailpieces": [PIECE, PROMOTION_PIECE]})
+
+    assert hass.states.get("sensor.usps_letters").state == "2"
+    assert hass.states.get("image.usps_letter_mp_9") is not None
+
+
+async def test_hidden_promotions_are_not_counted_shown_or_announced(hass):
+    entry = _entry(hass, options={CONF_HIDE_PROMOTIONS: True})
+    events = []
+
+    @callback
+    def _listen(event):
+        events.append(event.data)
+
+    hass.bus.async_listen(f"{DOMAIN}_letter_announced", _listen)
+    await _setup(hass, entry, mail={"mailpieces": [PIECE]})
+
+    coordinator = entry.runtime_data.coordinator
+    with (
+        patch(
+            "custom_components.usps.account.client.InformedDeliveryClient.async_get_packages",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            "custom_components.usps.account.client.InformedDeliveryClient.async_get_mail_pieces",
+            new=AsyncMock(return_value={"mailpieces": [PIECE, PROMOTION_PIECE]}),
+        ),
+    ):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.usps_letters").state == "1"
+    assert hass.states.get("image.usps_letter_mp_9") is None
+    assert events == []
+
+
+async def test_showing_promotions_again_does_not_announce_them(hass):
+    entry = _entry(hass, options={CONF_HIDE_PROMOTIONS: True})
+    events = []
+
+    @callback
+    def _listen(event):
+        events.append(event.data)
+
+    hass.bus.async_listen(f"{DOMAIN}_letter_announced", _listen)
+    await _setup(hass, entry, mail={"mailpieces": [PIECE, PROMOTION_PIECE]})
+
+    with (
+        patch(
+            "custom_components.usps.account.client.InformedDeliveryClient.async_get_packages",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            "custom_components.usps.account.client.InformedDeliveryClient.async_get_mail_pieces",
+            new=AsyncMock(return_value={"mailpieces": [PIECE, PROMOTION_PIECE]}),
+        ),
+    ):
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_HIDE_PROMOTIONS: False}
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.usps_letters").state == "2"
+    assert hass.states.get("image.usps_letter_mp_9") is not None
+    assert events == []

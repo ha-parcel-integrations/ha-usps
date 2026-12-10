@@ -33,6 +33,7 @@ from .const import (
     CONF_CONSUMER_SECRET,
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
+    CONF_HIDE_PROMOTIONS,
     CONF_INCLUDE_HISTORY,
     CONF_PARCELS,
     CONF_REFRESH_TOKEN,
@@ -42,6 +43,7 @@ from .const import (
     CONF_USERNAME,
     DEFAULT_DELIVERED_FILTER_AMOUNT,
     DEFAULT_DELIVERED_FILTER_TYPE,
+    DEFAULT_HIDE_PROMOTIONS,
     DEFAULT_INCLUDE_HISTORY,
     DOMAIN,
     INFORMED_DELIVERY_COOKIE_DOCS_URL,
@@ -429,18 +431,21 @@ class USPSOptionsFlowHandler(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and handle the non-parcel integration settings."""
+        informed_delivery = (
+            self.config_entry.data.get(CONF_SOURCE) == SOURCE_INFORMED_DELIVERY
+        )
         if user_input is not None:
-            return self.async_create_entry(
-                title="",
-                data={
-                    CONF_PARCELS: _current_parcels(self.config_entry),
-                    CONF_DELIVERED_FILTER_TYPE: user_input[CONF_DELIVERED_FILTER_TYPE],
-                    CONF_DELIVERED_FILTER_AMOUNT: int(
-                        user_input[CONF_DELIVERED_FILTER_AMOUNT]
-                    ),
-                    CONF_INCLUDE_HISTORY: bool(user_input[CONF_INCLUDE_HISTORY]),
-                },
-            )
+            data: dict[str, Any] = {
+                CONF_PARCELS: _current_parcels(self.config_entry),
+                CONF_DELIVERED_FILTER_TYPE: user_input[CONF_DELIVERED_FILTER_TYPE],
+                CONF_DELIVERED_FILTER_AMOUNT: int(
+                    user_input[CONF_DELIVERED_FILTER_AMOUNT]
+                ),
+                CONF_INCLUDE_HISTORY: bool(user_input[CONF_INCLUDE_HISTORY]),
+            }
+            if informed_delivery:
+                data[CONF_HIDE_PROMOTIONS] = bool(user_input[CONF_HIDE_PROMOTIONS])
+            return self.async_create_entry(title="", data=data)
         current = self.config_entry.options
         schema: dict[Any, Any] = {
             vol.Required(
@@ -470,4 +475,11 @@ class USPSOptionsFlowHandler(OptionsFlow):
                 default=current.get(CONF_INCLUDE_HISTORY, DEFAULT_INCLUDE_HISTORY),
             ): selector.BooleanSelector(),
         }
+        if informed_delivery:
+            schema[
+                vol.Required(
+                    CONF_HIDE_PROMOTIONS,
+                    default=current.get(CONF_HIDE_PROMOTIONS, DEFAULT_HIDE_PROMOTIONS),
+                )
+            ] = selector.BooleanSelector()
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(schema))

@@ -141,6 +141,16 @@ placeholder and is skipped; `senderName`/`MID` on the piece win over
 simplify any of these to one source's version** until a real capture settles
 it — see `carrier-research/usps/api/informed-delivery.md`.
 
+**`PseudoScan` is a USPS promotion, hidden only on request** (#23). USPS adds
+digital promotions to the daily feed with `pieceType: PseudoScan`: no address,
+no postage, never delivered (the reporter's screenshots show one a day next to
+real `MicsLetter` scans). `CONF_HIDE_PROMOTIONS` (Informed Delivery only, off
+by default) drops them after the merge, before the sensor, the image entities
+and the event. Hidden ids still go into `_known_letter_ids`, so switching the
+option off does not announce them. The value has been seen on one account
+only, and USPS docs also mention mailer-supplied images for real flats, so
+keep it opt-in until a second account confirms `PseudoScan` is never mail.
+
 Diagnostics carry the letters list, redacted. Keys survive redaction and the
 values do not, which is the whole point: a tester can paste diagnostics into a
 public issue and it still settles which field names USPS really sends. That is

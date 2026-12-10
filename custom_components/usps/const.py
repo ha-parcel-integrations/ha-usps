@@ -176,6 +176,12 @@ STAGGER_MINUTES = 7
 CONF_INCLUDE_HISTORY = "include_history"
 DEFAULT_INCLUDE_HISTORY = False
 
+# Informed Delivery only. USPS adds digital promotions to the daily mail that
+# never arrive as a physical piece (pieceType "PseudoScan"). Off by default
+# because that value has only been seen on one account so far.
+CONF_HIDE_PROMOTIONS = "hide_promotions"
+DEFAULT_HIDE_PROMOTIONS = False
+
 # Cap each parcel's history to the most recent N events so the attribute stays
 # well under HA's ~16 KB state-attribute limit.
 HISTORY_MAX_EVENTS = 20

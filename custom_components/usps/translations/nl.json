@@ -103,7 +103,11 @@
         "data": {
           "delivered_filter_type": "Bezorgde pakketten: filteren op",
           "delivered_filter_amount": "Bezorgde pakketten: aantal",
-          "include_history": "Statusgeschiedenis toevoegen"
+          "include_history": "Statusgeschiedenis toevoegen",
+          "hide_promotions": "USPS-promoties verbergen die geen post zijn"
+        },
+        "data_description": {
+          "hide_promotions": "USPS voegt soms eigen promoties toe aan je dagelijkse post die nooit in je brievenbus komen. Zet dit aan om ze niet mee te tellen bij de brieven en niet als scan te tonen."
         }
       }
     },

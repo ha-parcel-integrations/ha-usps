@@ -7,6 +7,7 @@ import pytest
 from custom_components.usps.account.letters import (
     extract_mail_pieces,
     merge_mail_pieces,
+    without_promotions,
 )
 
 
@@ -215,3 +216,12 @@ def test_merge_keeps_the_first_sighting_of_each_id():
     merged = merge_mail_pieces([today, yesterday])
     assert [letter["id"] for letter in merged] == ["MP-1", "MP-9"]
     assert merged[0]["date"] == "2026-10-25"
+
+
+def test_without_promotions_drops_only_pseudo_scans():
+    letters = [
+        {"id": "A", "piece_type": "MicsLetter"},
+        {"id": "B", "piece_type": "PseudoScan"},
+        {"id": "C", "piece_type": None},
+    ]
+    assert [letter["id"] for letter in without_promotions(letters)] == ["A", "C"]

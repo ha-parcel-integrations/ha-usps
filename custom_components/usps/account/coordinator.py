@@ -19,10 +19,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from ..api.client import USPSApiError, USPSAuthError
-from ..const import CONF_REFRESH_TOKEN, DOMAIN, ParcelStatus
+from ..const import (
+    CONF_HIDE_PROMOTIONS,
+    CONF_REFRESH_TOKEN,
+    DEFAULT_HIDE_PROMOTIONS,
+    DOMAIN,
+    ParcelStatus,
+)
 from ..contents import ContentsStore, normalize_code
 from .client import InformedDeliveryClient, InformedDeliveryTokenExpired
-from .letters import extract_mail_pieces, merge_mail_pieces
+from .letters import extract_mail_pieces, merge_mail_pieces, without_promotions
 from .parcels import normalize_informed_delivery_parcel
 
 _LOGGER = logging.getLogger(__name__)
@@ -335,9 +341,18 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                     )
                     return
                 batches.append(extract_mail_pieces(payload, requested_date=date))
-        self.letters = merge_mail_pieces(batches)
+        letters = merge_mail_pieces(batches)
+        self.letters = (
+            without_promotions(letters)
+            if self.config_entry.options.get(
+                CONF_HIDE_PROMOTIONS, DEFAULT_HIDE_PROMOTIONS
+            )
+            else letters
+        )
         self._fire_letter_events(self.letters)
-        self._known_letter_ids = {letter["id"] for letter in self.letters}
+        # Hidden pieces count as seen, so switching the option off later does
+        # not announce mail that already arrived.
+        self._known_letter_ids = {letter["id"] for letter in letters}
 
     async def async_get_letter_image(self, href: str) -> bytes | None:
         """Fetch one scan, refreshing the access token once if it expired.

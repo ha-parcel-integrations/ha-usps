@@ -103,7 +103,11 @@
         "data": {
           "delivered_filter_type": "Delivered parcels: filter by",
           "delivered_filter_amount": "Delivered parcels: amount",
-          "include_history": "Include status history"
+          "include_history": "Include status history",
+          "hide_promotions": "Hide USPS promotions that are not mail"
+        },
+        "data_description": {
+          "hide_promotions": "USPS sometimes adds its own promotions to your daily mail that never arrive in your mailbox. Turn this on to leave them out of the letters count and the scans."
         }
       }
     },

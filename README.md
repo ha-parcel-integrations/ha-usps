@@ -113,6 +113,7 @@ Open **Configure** on the integration entry:
 | Parcels (API Tracking only) | Add / remove | — | Manage the tracked tracking codes. Changes apply immediately, no restart. |
 | Settings | Delivered parcels: filter by / amount | last 7 days | How long delivered parcels stay visible on the delivered sensor. |
 | Settings | Include status history | off | Adds a `history` attribute per parcel with each status update. Only API Tracking reports history. |
+| Settings (Informed Delivery only) | Hide USPS promotions that are not mail | off | Leaves out the [promotions USPS adds to your daily mail](#letter-mail) that never arrive in your mailbox. |
 
 Polling isn't one of these settings: the integration polls on a dynamic,
 status-driven schedule with nothing to configure.
@@ -182,6 +183,8 @@ Informed Delivery scans the outside of the letter mail on its way to your addres
 Today and yesterday are both checked, because USPS posts the day's mail in a morning batch — before it lands, "no mail yet" and "no mail today" look the same. Mail rides along with the parcel poll; there is no separate interval. A piece that drops out of the feed takes its image entity with it.
 
 Not every piece has a sender — USPS does not name one for every scan — so a piece without one is listed under its own identifier instead. A piece without a scan is still counted, it just gets no image.
+
+USPS sometimes adds its own promotions to the daily mail: an image with no address or postage that never arrives in your mailbox. By default they are counted like any other piece. Turn on **Hide USPS promotions that are not mail** under **Configure → Settings** to leave them out of the letters sensor, the image entities and the `usps_letter_announced` event.
 
 **⋮ → Download diagnostics** includes the announced mail with every identifying value replaced by `**REDACTED**` — senders, mailpiece ids, barcodes and scan links all go. What stays is the shape of USPS's answer, which is exactly what an issue about missing mail needs, so it is safe to attach.
 

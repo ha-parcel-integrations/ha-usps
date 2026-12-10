@@ -5,6 +5,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.usps.const import (
     CONF_DELIVERED_FILTER_AMOUNT,
     CONF_DELIVERED_FILTER_TYPE,
+    CONF_HIDE_PROMOTIONS,
     CONF_INCLUDE_HISTORY,
     CONF_PARCELS,
     CONF_SOURCE,
@@ -87,7 +88,24 @@ async def test_informed_delivery_settings_step_updates_options(hass):
             CONF_DELIVERED_FILTER_TYPE: "days",
             CONF_DELIVERED_FILTER_AMOUNT: 5,
             CONF_INCLUDE_HISTORY: False,
+            CONF_HIDE_PROMOTIONS: True,
         },
     )
     assert result["type"] == "create_entry"
     assert result["data"][CONF_DELIVERED_FILTER_AMOUNT] == 5
+    assert result["data"][CONF_HIDE_PROMOTIONS] is True
+
+
+async def test_only_informed_delivery_offers_hiding_promotions(hass):
+    for source, offered in (
+        (SOURCE_INFORMED_DELIVERY, True),
+        (SOURCE_API_TRACKING, False),
+    ):
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_SOURCE: source})
+        entry.add_to_hass(hass)
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "settings"}
+        )
+        keys = {str(key) for key in result["data_schema"].schema}
+        assert (CONF_HIDE_PROMOTIONS in keys) is offered

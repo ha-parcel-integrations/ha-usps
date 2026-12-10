@@ -27,6 +27,9 @@ _LOGGER = logging.getLogger(__name__)
 # Counting it would report an empty mail day as one piece.
 _PLACEHOLDER_IDS = frozenset({"singleBlueBox"})
 
+# A digital promotion USPS adds to the feed, not a physical mailpiece.
+PROMOTION_PIECE_TYPE = "PseudoScan"
+
 _IMAGE_SUFFIX = re.compile(r"\.(?:jpe?g|png|gif|tiff?)$", re.IGNORECASE)
 
 # Keys either source has been seen to read, plus the ones a response is known
@@ -277,3 +280,10 @@ def merge_mail_pieces(batches: list[list[dict[str, Any]]]) -> list[dict[str, Any
             seen.add(letter["id"])
             merged.append(letter)
     return merged
+
+
+def without_promotions(letters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the digital promotions USPS adds to the feed."""
+    return [
+        letter for letter in letters if letter.get("piece_type") != PROMOTION_PIECE_TYPE
+    ]
