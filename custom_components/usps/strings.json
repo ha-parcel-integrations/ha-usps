@@ -136,6 +136,10 @@
         "contents": {
           "name": "Contents",
           "description": "What is in the parcel, in your own words. Calling this again for a tracked parcel replaces it; an empty text clears it."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "The USPS API Tracking entry to add this parcel to. Needed when you have more than one."
         }
       }
     },
@@ -146,6 +150,10 @@
         "tracking_code": {
           "name": "Tracking code",
           "description": "The USPS tracking code to stop tracking."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "The USPS API Tracking entry to remove this parcel from. Needed when you have more than one."
         }
       }
     },
@@ -161,7 +169,7 @@
           "name": "Contents",
           "description": "What is in the parcel, in your own words. An empty text clears it."
         },
-        "entry_id": {
+        "config_entry_id": {
           "name": "Account",
           "description": "The account to store this for. Needed when no account lists the code yet."
         }

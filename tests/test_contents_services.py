@@ -599,7 +599,7 @@ async def test_entry_id_restricts_and_stores_an_unknown_code(hass):
         {
             CONF_TRACKING_CODE: UNTRACKED,
             "contents": "Running shoes",
-            "entry_id": informed.entry_id,
+            "config_entry_id": informed.entry_id,
         },
     )
     await _call(
@@ -608,7 +608,7 @@ async def test_entry_id_restricts_and_stores_an_unknown_code(hass):
         {
             CONF_TRACKING_CODE: API_CODE,
             "contents": "Winter socks",
-            "entry_id": api.entry_id,
+            "config_entry_id": api.entry_id,
         },
     )
 
@@ -624,7 +624,7 @@ async def test_entry_id_must_name_a_loaded_entry(hass):
         await _call(
             hass,
             "update_contents",
-            {CONF_TRACKING_CODE: API_CODE, "entry_id": "missing"},
+            {CONF_TRACKING_CODE: API_CODE, "config_entry_id": "missing"},
         )
 
 
@@ -745,7 +745,7 @@ async def test_clearing_a_code_no_entry_lists_notifies_nobody(hass):
         await _quiet_call(
             hass,
             "update_contents",
-            {CONF_TRACKING_CODE: UNTRACKED, "entry_id": api.entry_id},
+            {CONF_TRACKING_CODE: UNTRACKED, "config_entry_id": api.entry_id},
         )
     assert one.call_count == 0
     assert two.call_count == 0

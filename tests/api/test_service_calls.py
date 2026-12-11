@@ -43,7 +43,7 @@ async def test_track_service_mutates_only_target_api_entry(hass):
     await hass.services.async_call(
         DOMAIN,
         "track_parcel",
-        {CONF_TRACKING_CODE: "9400", "entry_id": entry.entry_id},
+        {CONF_TRACKING_CODE: "9400", "config_entry_id": entry.entry_id},
         blocking=True,
     )
     assert entry.options[CONF_PARCELS] == [{CONF_TRACKING_CODE: "9400"}]
@@ -57,16 +57,27 @@ async def test_track_service_rejects_informed_delivery_entry(hass):
         await hass.services.async_call(
             DOMAIN,
             "track_parcel",
-            {CONF_TRACKING_CODE: "9400", "entry_id": inbox.entry_id},
+            {CONF_TRACKING_CODE: "9400", "config_entry_id": inbox.entry_id},
             blocking=True,
         )
 
 
 async def test_track_duplicate_is_noop_and_untrack_removes_code(hass):
     entry = await _setup_api(hass)
-    payload = {CONF_TRACKING_CODE: "9400", "entry_id": entry.entry_id}
+    payload = {CONF_TRACKING_CODE: "9400", "config_entry_id": entry.entry_id}
     await hass.services.async_call(DOMAIN, "track_parcel", payload, blocking=True)
     await hass.services.async_call(DOMAIN, "track_parcel", payload, blocking=True)
     assert entry.options[CONF_PARCELS] == [{CONF_TRACKING_CODE: "9400"}]
     await hass.services.async_call(DOMAIN, "untrack_parcel", payload, blocking=True)
     assert entry.options[CONF_PARCELS] == []
+
+
+async def test_track_service_still_takes_the_old_entry_id_field(hass):
+    entry = await _setup_api(hass)
+    await hass.services.async_call(
+        DOMAIN,
+        "track_parcel",
+        {CONF_TRACKING_CODE: "9400", "entry_id": entry.entry_id},
+        blocking=True,
+    )
+    assert entry.options[CONF_PARCELS] == [{CONF_TRACKING_CODE: "9400"}]

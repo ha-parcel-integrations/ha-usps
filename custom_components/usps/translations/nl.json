@@ -136,6 +136,10 @@
         "contents": {
           "name": "Inhoud",
           "description": "Wat er in het pakket zit, in je eigen woorden. Opnieuw aanroepen voor een gevolgd pakket vervangt de inhoud; een lege tekst wist deze."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Het USPS API Tracking-item waaraan dit pakket wordt toegevoegd. Nodig als je er meer dan één hebt."
         }
       }
     },
@@ -146,6 +150,10 @@
         "tracking_code": {
           "name": "Trackingcode",
           "description": "De USPS-trackingcode om niet meer te volgen."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Het USPS API Tracking-item waaruit dit pakket wordt verwijderd. Nodig als je er meer dan één hebt."
         }
       }
     },
@@ -161,7 +169,7 @@
           "name": "Inhoud",
           "description": "Wat er in het pakket zit, in je eigen woorden. Een lege tekst wist de inhoud."
         },
-        "entry_id": {
+        "config_entry_id": {
           "name": "Account",
           "description": "Het account waarvoor dit wordt opgeslagen. Nodig als geen account de code al kent."
         }

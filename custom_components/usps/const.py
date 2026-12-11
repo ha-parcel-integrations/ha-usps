@@ -137,6 +137,7 @@ CONF_PARCELS = "parcels"
 CONF_TRACKING_CODE = "tracking_code"
 # The user-set parcel contents, and the optional entry an update is limited to.
 CONF_CONTENTS = "contents"
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_ENTRY_ID = "entry_id"
 
 # Delivered-parcels retention: keep delivered parcels visible for the last N

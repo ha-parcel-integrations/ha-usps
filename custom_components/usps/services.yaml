@@ -1,9 +1,10 @@
 track_parcel:
   fields:
-    entry_id:
+    config_entry_id:
       required: false
       selector:
-        text:
+        config_entry:
+          integration: usps
     tracking_code:
       required: true
       example: "EXAMPLE123456"
@@ -17,10 +18,11 @@ track_parcel:
 
 untrack_parcel:
   fields:
-    entry_id:
+    config_entry_id:
       required: false
       selector:
-        text:
+        config_entry:
+          integration: usps
     tracking_code:
       required: true
       example: "EXAMPLE123456"
@@ -29,7 +31,7 @@ untrack_parcel:
 
 update_contents:
   fields:
-    entry_id:
+    config_entry_id:
       required: false
       selector:
         config_entry:

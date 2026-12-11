@@ -225,9 +225,9 @@ Every parcel payload is the full normalised parcel plus the hub's `device_id`; `
 
 | Service | Fields | Description |
 |---|---|---|
-| `usps.track_parcel` | `tracking_code`, optional `entry_id`, optional `contents` | Start tracking through an API Tracking entry, optionally noting what is in the parcel |
-| `usps.untrack_parcel` | `tracking_code`, optional `entry_id` | Stop tracking through an API Tracking entry |
-| `usps.update_contents` | `tracking_code`, `contents`, optional `entry_id` | Set what is in a parcel, tracked or not; an empty `contents` clears it. It goes to every entry that lists the code; name one with `entry_id` (needed for a code none lists yet). |
+| `usps.track_parcel` | `tracking_code`, optional `config_entry_id`, optional `contents` | Start tracking through an API Tracking entry, optionally noting what is in the parcel |
+| `usps.untrack_parcel` | `tracking_code`, optional `config_entry_id` | Stop tracking through an API Tracking entry |
+| `usps.update_contents` | `tracking_code`, `contents`, optional `config_entry_id` | Set what is in a parcel, tracked or not; an empty `contents` clears it. It goes to every entry that lists the code; name one with `config_entry_id` (needed for a code none lists yet). |
 
 `track_parcel` and `untrack_parcel` act on an API Tracking entry only and are not registered while only Informed Delivery is set up. `update_contents` works with any set-up entry.
 

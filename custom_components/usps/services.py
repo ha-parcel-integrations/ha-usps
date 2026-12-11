@@ -17,6 +17,7 @@ import voluptuous as vol
 
 from .config_flow import normalize_tracking_code, valid_tracking_code
 from .const import (
+    CONF_CONFIG_ENTRY_ID,
     CONF_CONTENTS,
     CONF_ENTRY_ID,
     CONF_PARCELS,
@@ -34,23 +35,33 @@ SERVICE_UPDATE_CONTENTS = "update_contents"
 _TRACK_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_TRACKING_CODE): cv.string,
-        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Exclusive(CONF_CONFIG_ENTRY_ID, "entry"): cv.string,
+        vol.Exclusive(CONF_ENTRY_ID, "entry"): cv.string,
         vol.Optional(CONF_CONTENTS): cv.string,
     }
 )
 _UNTRACK_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_TRACKING_CODE): cv.string,
-        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Exclusive(CONF_CONFIG_ENTRY_ID, "entry"): cv.string,
+        vol.Exclusive(CONF_ENTRY_ID, "entry"): cv.string,
     }
 )
 _UPDATE_CONTENTS_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_TRACKING_CODE): cv.string,
         vol.Optional(CONF_CONTENTS): cv.string,
-        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Exclusive(CONF_CONFIG_ENTRY_ID, "entry"): cv.string,
+        vol.Exclusive(CONF_ENTRY_ID, "entry"): cv.string,
     }
 )
+
+
+def _entry_id(call: ServiceCall) -> str | None:
+    """Return the entry the call names, if any."""
+    # ``entry_id`` was this field's name before the suite settled on
+    # ``config_entry_id``; it stays accepted so existing automations keep working.
+    return call.data.get(CONF_CONFIG_ENTRY_ID) or call.data.get(CONF_ENTRY_ID)
 
 
 def _resolve_entry(hass: HomeAssistant, entry_id: str | None = None):
@@ -107,7 +118,7 @@ def async_setup_services(hass: HomeAssistant, *, hub: bool = True) -> None:
             raise ServiceValidationError(
                 f"'{tracking_code}' is not a valid USPS tracking code"
             )
-        entry = _resolve_entry(hass, call.data.get(CONF_ENTRY_ID))
+        entry = _resolve_entry(hass, _entry_id(call))
 
         has_contents = CONF_CONTENTS in call.data
         coordinator = _loaded_coordinator(entry) if has_contents else None
@@ -132,7 +143,7 @@ def async_setup_services(hass: HomeAssistant, *, hub: bool = True) -> None:
 
     async def _untrack(call: ServiceCall) -> None:
         tracking_code = normalize_tracking_code(call.data[CONF_TRACKING_CODE])
-        entry = _resolve_entry(hass, call.data.get(CONF_ENTRY_ID))
+        entry = _resolve_entry(hass, _entry_id(call))
         if (store := _contents_store(entry)) is None:
             # Not loaded: clear the file, or the text returns on a re-track.
             store = ContentsStore(hass, entry.entry_id)
@@ -156,7 +167,7 @@ def async_setup_services(hass: HomeAssistant, *, hub: bool = True) -> None:
         ]
         if not loaded:
             raise ServiceValidationError("USPS is not set up")
-        if entry_id := call.data.get(CONF_ENTRY_ID):
+        if entry_id := _entry_id(call):
             targets = [entry for entry in loaded if entry.entry_id == entry_id]
             if not targets:
                 raise ServiceValidationError(f"'{entry_id}' is not a loaded USPS entry")
