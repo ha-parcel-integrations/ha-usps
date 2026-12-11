@@ -14,6 +14,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.usps.api.client import USPSApiError
 from custom_components.usps.api.coordinator import (
+    _ANCHOR_SLACK,
     USPSCoordinator,
     _hottest_tier_minutes,
     _in_quiet_window,
@@ -149,7 +150,7 @@ def test_daytime_candidate_outside_window_is_tier_plus_stagger():
 def test_now_inside_quiet_window_jumps_to_next_anchor():
     now = datetime(2026, 1, 1, 1, 0, tzinfo=UTC)  # an anchor poll itself
     interval = _next_update_interval(now, HOT_INTERVAL_MINUTES, "entry-1")
-    assert now + interval == datetime(2026, 1, 1, 6, 0, tzinfo=UTC)
+    assert now + interval == datetime(2026, 1, 1, 6, 0, tzinfo=UTC) + _ANCHOR_SLACK
 
 
 def test_candidate_landing_in_quiet_window_clamps_to_the_midnight_anchor():
@@ -157,7 +158,7 @@ def test_candidate_landing_in_quiet_window_clamps_to_the_midnight_anchor():
     # clamps forward to the *nearest* anchor (00:00), not all the way to 06:00.
     now = datetime(2026, 1, 1, 23, 50, tzinfo=UTC)
     interval = _next_update_interval(now, MID_INTERVAL_MINUTES, "entry-1")
-    assert now + interval == datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+    assert now + interval == datetime(2026, 1, 2, 0, 0, tzinfo=UTC) + _ANCHOR_SLACK
 
 
 # ---------------------------------------------------------------------------
@@ -319,3 +320,16 @@ async def test_failed_poll_drops_the_overnight_interval(hass):
     assert coordinator.update_interval <= timedelta(
         minutes=MID_INTERVAL_MINUTES + STAGGER_MINUTES
     )
+
+
+def test_a_poll_just_before_an_anchor_does_not_loop():
+    # Home Assistant can fire the anchor poll up to a second early; its
+    # follow-up must still land past the anchor, not a moment later.
+    for anchor in (
+        datetime(2026, 1, 2, 0, 0, tzinfo=UTC),
+        datetime(2026, 1, 2, 6, 0, tzinfo=UTC),
+    ):
+        early = anchor - timedelta(milliseconds=500)
+        interval = _next_update_interval(early, HOT_INTERVAL_MINUTES, "entry-1")
+        assert interval is not None
+        assert early + interval - timedelta(seconds=1) > anchor
