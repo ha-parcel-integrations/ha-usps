@@ -37,6 +37,15 @@ _LOGGER = logging.getLogger(__name__)
 # is local to the enrolled address.
 EASTERN = ZoneInfo("America/New_York")
 
+# USPS drops the token chain about 15 minutes after its last renewal. One attempt
+# per ten minutes leaves no room for a failed one, so the keepalive looks every
+# tick whether a renewal is due and tries again while the chain can still be alive.
+KEEPALIVE_TICK = timedelta(seconds=5)
+KEEPALIVE_INTERVAL = timedelta(minutes=10)
+KEEPALIVE_RETRY = timedelta(seconds=30)
+KEEPALIVE_ERROR_RETRY = timedelta(minutes=4)
+CHAIN_LIFETIME = timedelta(minutes=15)
+
 
 class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
     """Poll all enrolled addresses while preserving separate source data."""
@@ -69,6 +78,12 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self._current_tier_minutes = 10
         self._delivered_codes: set[str] = set()
         self._refresh_lock = asyncio.Lock()
+        self._renewed_at = dt_util.utcnow()
+        # When the keepalive renews next; ``None`` once USPS refused the chain.
+        # Nobody renews then: only a new sign-in, which reloads the entry, helps.
+        self._next_renewal: datetime | None = self._renewed_at
+        # USPS answered a renewal with an error: nobody renews before this.
+        self._blocked_until = self._renewed_at
         self._last_good: list[dict[str, Any]] = []
         # ``None`` until the first refresh so a restart does not flood users
         # with "registered" events for parcels that were already there.
@@ -181,6 +196,47 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                     },
                 )
 
+    async def _async_renew(self) -> None:
+        """Renew the chain and set when to renew next. Call with the lock held.
+
+        Every caller comes through here, so a renewal by a poll counts for the
+        keepalive too, and so does its failure.
+        """
+        if self._next_renewal is None:
+            raise USPSAuthError("USPS refused this sign-in earlier", status_code=400)
+        started = dt_util.utcnow()
+        if started < self._blocked_until:
+            raise USPSApiError(
+                "still waiting after an earlier renewal error",
+                retry_after=(self._blocked_until - started).total_seconds(),
+            )
+        self._next_renewal = started + KEEPALIVE_INTERVAL
+        try:
+            await self._client.async_refresh()
+        except USPSAuthError as err:
+            if err.status_code == 400:
+                self._next_renewal = None
+            raise
+        except (USPSApiError, aiohttp.ClientError, TimeoutError) as err:
+            now = dt_util.utcnow()
+            left = self._renewed_at + CHAIN_LIFETIME - now
+            if left <= timedelta(0):
+                delay = KEEPALIVE_INTERVAL
+            elif isinstance(err, USPSApiError):
+                delay = KEEPALIVE_ERROR_RETRY
+            else:
+                # Closer together near the end, so one lands just before it.
+                delay = min(KEEPALIVE_RETRY, left / 2)
+            if isinstance(err, USPSApiError):
+                delay = max(delay, timedelta(seconds=err.retry_after or 0))
+                self._blocked_until = now + delay
+                # A poll waits this long too, instead of asking again in between.
+                err.retry_after = delay.total_seconds()
+            self._next_renewal = now + delay
+            raise
+        self._renewed_at = started
+        self._persist_tokens()
+
     def _persist_tokens(self) -> None:
         """Write the current token pair back to the entry.
 
@@ -206,8 +262,7 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         """
         try:
             async with self._refresh_lock:
-                await self._client.async_refresh()
-                self._persist_tokens()
+                await self._async_renew()
         except USPSAuthError as err:
             raise ConfigEntryAuthFailed(
                 "Informed Delivery requires reauthentication"
@@ -219,18 +274,30 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         """Refresh the rotating token chain independently of inbox polling."""
 
         async def _keepalive(_now: datetime) -> None:
+            if (
+                self._next_renewal is None
+                or dt_util.utcnow() < self._next_renewal
+                # Whoever holds the lock is renewing right now.
+                or self._refresh_lock.locked()
+            ):
+                return
             self.logger.debug("USPS Informed Delivery: keepalive refresh firing")
             try:
                 async with self._refresh_lock:
-                    await self._client.async_refresh()
-                    self._persist_tokens()
+                    await self._async_renew()
             except USPSAuthError:
                 self.logger.warning(
                     "USPS Informed Delivery token refresh failed — starting reauth"
                 )
                 self.config_entry.async_start_reauth(self.hass)
+            except (USPSApiError, aiohttp.ClientError, TimeoutError) as err:
+                self.logger.debug(
+                    "USPS Informed Delivery: keepalive refresh failed, next try at %s (%s)",
+                    self._next_renewal,
+                    err,
+                )
 
-        return async_track_time_interval(self.hass, _keepalive, timedelta(minutes=10))
+        return async_track_time_interval(self.hass, _keepalive, KEEPALIVE_TICK)
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         addresses = self.config_entry.data.get("addresses", [])
@@ -247,14 +314,17 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 generation = self._client.refresh_generation
                 async with self._refresh_lock:
                     if self._client.refresh_generation == generation:
-                        await self._client.async_refresh()
-                    self._persist_tokens()
+                        await self._async_renew()
                 rows = []
                 for address in addresses:
                     rows.extend(await self._client.async_get_packages(address["zip11"]))
             except USPSAuthError as refresh_err:
                 raise ConfigEntryAuthFailed(
                     "Informed Delivery requires reauthentication"
+                ) from refresh_err
+            except USPSApiError as refresh_err:
+                raise UpdateFailed(
+                    str(refresh_err), retry_after=refresh_err.retry_after
                 ) from refresh_err
         except USPSAuthError as err:
             raise ConfigEntryAuthFailed(
@@ -367,8 +437,7 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             generation = self._client.refresh_generation
             async with self._refresh_lock:
                 if self._client.refresh_generation == generation:
-                    await self._client.async_refresh()
-                self._persist_tokens()
+                    await self._async_renew()
             return await self._client.async_get_image(href)
 
     def _fire_letter_events(self, letters: list[dict[str, Any]]) -> None:

@@ -1,18 +1,24 @@
 """Tests for isolated Informed Delivery token handling."""
 
+from itertools import pairwise
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.usps.account.client import (
     InformedDeliveryClient,
     InformedDeliveryTokenExpired,
 )
-from custom_components.usps.account.coordinator import InformedDeliveryCoordinator
+from custom_components.usps.account.coordinator import (
+    KEEPALIVE_TICK,
+    InformedDeliveryCoordinator,
+)
 from custom_components.usps.api.client import USPSApiError, USPSAuthError
 
 
@@ -306,7 +312,7 @@ async def test_api_error_with_no_last_good_data_raises_update_failed(hass):
         await coordinator._async_update_data()
 
 
-def test_keepalive_registers_a_ten_minute_unload_callback(hass):
+def test_keepalive_registers_an_unload_callback(hass):
     client = MagicMock()
     entry = MagicMock(entry_id="entry", data={})
     coordinator = InformedDeliveryCoordinator(hass, client, entry)
@@ -316,7 +322,187 @@ def test_keepalive_registers_a_ten_minute_unload_callback(hass):
         return_value=cancel,
     ) as tracker:
         assert coordinator.async_start_keepalive() is cancel
-    assert tracker.call_args.args[2].total_seconds() == 600
+    assert tracker.call_args.args[2] == KEEPALIVE_TICK
+
+
+class _FakeUsps:
+    """A token chain that dies 15 minutes after its last renewal.
+
+    Setup renews it at second 0. The keepalive ticks start ``phase`` seconds
+    later, because in a running Home Assistant the two never line up.
+    """
+
+    def __init__(self, hass, freezer, outage=(0, 0), error=None, phase=2, takes=10):
+        self.freezer = freezer
+        self.start = dt_util.utcnow()
+        self.outage = outage
+        self.error = error or aiohttp.ClientConnectionError("down")
+        self.takes = takes
+        self.renewed = 0
+        self.attempts = []
+        self.entry = MagicMock(entry_id="entry", data={})
+        self.client = MagicMock(access_token="a", refresh_token="r")
+        self.client.async_refresh = AsyncMock(side_effect=self._refresh)
+        self.coordinator = InformedDeliveryCoordinator(hass, self.client, self.entry)
+        with patch(
+            "custom_components.usps.account.coordinator.async_track_time_interval"
+        ) as tracker:
+            self.coordinator.async_start_keepalive()
+        _, self.tick, interval = tracker.call_args.args
+        self.interval = interval.total_seconds()
+        self.next_tick = phase + self.interval
+
+    @property
+    def now(self):
+        return (dt_util.utcnow() - self.start).total_seconds()
+
+    async def _refresh(self):
+        started = self.now
+        self.attempts.append(started)
+        if self.outage[0] <= started < self.outage[1]:
+            self.freezer.tick(self.takes)
+            raise self.error
+        if started - self.renewed > 15 * 60:
+            raise USPSAuthError("dead chain", status_code=400)
+        self.freezer.tick(1)
+        self.renewed = started
+
+    async def run(self, hass, until):
+        """Run setup and then every tick up to ``until`` seconds."""
+        with patch.object(hass.config_entries, "async_update_entry"):
+            if not self.attempts:
+                await self.coordinator.async_restore_session()
+            while self.next_tick <= until:
+                if self.next_tick >= self.now:
+                    self.freezer.tick(self.next_tick - self.now)
+                    await self.tick(None)
+                self.next_tick += self.interval
+
+
+async def test_keepalive_renews_every_ten_minutes(hass, freezer):
+    usps = _FakeUsps(hass, freezer)
+    await usps.run(hass, 3000)
+    assert usps.attempts == [0, 602, 1202, 1802, 2402]
+
+
+@pytest.mark.parametrize("phase", [0, 2, 4])
+@pytest.mark.parametrize("takes", [0, 10])
+@pytest.mark.parametrize("start", [1, 300, 590, 601, 605, 1201])
+async def test_keepalive_survives_a_router_restart(hass, freezer, start, takes, phase):
+    """An outage just before a renewal is the worst moment for it."""
+    usps = _FakeUsps(
+        hass, freezer, outage=(start, start + 285), phase=phase, takes=takes
+    )
+    await usps.run(hass, 2200)
+    usps.entry.async_start_reauth.assert_not_called()
+    assert usps.renewed > start
+
+
+async def test_keepalive_stops_after_a_refused_chain(hass, freezer):
+    usps = _FakeUsps(hass, freezer, outage=(300, 300 + 20 * 60))
+    await usps.run(hass, 2 * 3600)
+    usps.entry.async_start_reauth.assert_called_once_with(hass)
+
+
+async def test_keepalive_continues_after_an_unusable_answer(hass, freezer):
+    """Only HTTP 400 proves that the chain is gone."""
+    usps = _FakeUsps(
+        hass, freezer, outage=(600, 610), error=USPSAuthError("no token in the answer")
+    )
+    await usps.run(hass, 1300)
+    assert usps.attempts == [0, 602, 1202]
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [
+        (TimeoutError(), [602, 642, 682, 722, 762, 802, 842, 877, 897]),
+        (aiohttp.ClientError(), [602, 642, 682, 722, 762, 802, 842, 877, 897]),
+        # USPS answered, so hurrying would only add load.
+        (USPSApiError("HTTP 503", status_code=503), [602, 852]),
+        (USPSApiError("HTTP 429", status_code=429, retry_after=60), [602, 852]),
+        (USPSApiError("HTTP 429", status_code=429, retry_after=280), [602, 892]),
+    ],
+)
+async def test_the_answer_chooses_the_next_attempt(hass, freezer, error, attempts):
+    usps = _FakeUsps(hass, freezer, outage=(1, 10**9), error=error)
+    await usps.run(hass, 900)
+    assert usps.attempts == [0, *attempts]
+
+
+@pytest.mark.parametrize(
+    "error", [TimeoutError(), USPSApiError("HTTP 503", status_code=503)]
+)
+async def test_keepalive_slows_down_once_the_chain_must_be_dead(hass, freezer, error):
+    usps = _FakeUsps(hass, freezer, outage=(1, 10**9), error=error)
+    await usps.run(hass, 2 * 3600)
+    late = [t for t in usps.attempts if t > 900]
+    assert late
+    assert all(b - a >= 600 for a, b in pairwise(late))
+
+
+async def _poll_with_an_expired_access_token(usps, hass):
+    usps.entry.data = {"addresses": [{"zip11": "1"}]}
+    usps.client.refresh_generation = 0
+    usps.client.async_get_packages = AsyncMock(
+        side_effect=InformedDeliveryTokenExpired("expired")
+    )
+    with patch.object(hass.config_entries, "async_update_entry"):
+        await usps.coordinator._async_update_data()
+
+
+async def test_a_poll_waits_after_a_renewal_error_of_the_keepalive(hass, freezer):
+    unavailable = USPSApiError("HTTP 503", status_code=503)
+    usps = _FakeUsps(hass, freezer, outage=(600, 610), error=unavailable)
+    await usps.run(hass, 712)
+    with pytest.raises(UpdateFailed) as excinfo:
+        await _poll_with_an_expired_access_token(usps, hass)
+    assert excinfo.value.retry_after == 140
+    assert usps.attempts == [0, 602], "the poll renewed too early"
+    await usps.run(hass, 900)
+    assert usps.attempts == [0, 602, 852]
+    usps.entry.async_start_reauth.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("asked", "waits"), [(None, 240), (60, 240), (300, 300)], ids=str
+)
+async def test_the_keepalive_waits_after_a_renewal_error_of_a_poll(
+    hass, freezer, asked, waits
+):
+    throttled = USPSApiError("HTTP 429", status_code=429, retry_after=asked)
+    usps = _FakeUsps(hass, freezer, outage=(500, 510), error=throttled)
+    await usps.run(hass, 502)
+    with pytest.raises(UpdateFailed) as excinfo:
+        await _poll_with_an_expired_access_token(usps, hass)
+    assert excinfo.value.retry_after == waits
+    await usps.run(hass, 890)
+    assert usps.attempts == [0, 502, 512 + waits]
+
+
+@pytest.mark.parametrize("first", ["poll", "keepalive"])
+async def test_nobody_renews_a_refused_chain(hass, freezer, first):
+    refused = USPSAuthError("dead chain", status_code=400)
+    usps = _FakeUsps(hass, freezer, outage=(500, 10**9), error=refused)
+    if first == "keepalive":
+        await usps.run(hass, 602)
+    else:
+        await usps.run(hass, 502)
+        with pytest.raises(ConfigEntryAuthFailed):
+            await _poll_with_an_expired_access_token(usps, hass)
+    attempts = list(usps.attempts)
+    assert len(attempts) == 2
+    with pytest.raises(ConfigEntryAuthFailed):
+        await _poll_with_an_expired_access_token(usps, hass)
+    await usps.run(hass, 3600)
+    assert usps.attempts == attempts
+
+
+async def test_keepalive_leaves_a_running_renewal_alone(hass, freezer):
+    usps = _FakeUsps(hass, freezer)
+    async with usps.coordinator._refresh_lock:
+        await usps.tick(None)
+    assert usps.attempts == []
 
 
 def _row(code, category, **extra):
