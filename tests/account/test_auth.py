@@ -2,6 +2,7 @@
 
 import json
 import logging
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -11,11 +12,12 @@ from custom_components.usps.account.auth import (
     answer_challenge,
     callback_choices,
     enrolled_addresses,
+    exchange_refresh_token,
     fill_automatic_callbacks,
     pkce_pair,
     rejection_message,
 )
-from custom_components.usps.api.client import USPSAuthError
+from custom_components.usps.api.client import USPSApiError, USPSAuthError
 
 
 def test_pkce_pair_and_rmin_filter():
@@ -482,3 +484,38 @@ def test_enrolled_addresses_warns_when_addresses_is_not_a_list(caplog):
     with caplog.at_level(logging.WARNING):
         assert enrolled_addresses({"addresses": "nope"}) == []
     assert "'addresses' is str, not a list" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("120", 120),
+        ("864000", 3600),
+        ("Thu, 24 Dec 2026 10:00:00 GMT", None),
+        ("inf", None),
+        (None, None),
+    ],
+)
+async def test_a_throttled_refresh_keeps_retry_after(header, expected):
+    response = MagicMock(status=429)
+    response.headers = {} if header is None else {"Retry-After": header}
+    session = MagicMock()
+    session.post.return_value = MagicMock(
+        __aenter__=AsyncMock(return_value=response),
+        __aexit__=AsyncMock(return_value=False),
+    )
+    with pytest.raises(USPSApiError) as excinfo:
+        await exchange_refresh_token(session, "refresh")
+    assert excinfo.value.status_code == 429
+    assert excinfo.value.retry_after == expected
+
+
+async def test_a_refresh_waits_longer_for_the_answer_than_for_the_connection():
+    """A rotated token exists only in the answer, so that is not cut short."""
+    session = MagicMock()
+    session.post.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await exchange_refresh_token(session, "refresh")
+    timeout = session.post.call_args.kwargs["timeout"]
+    assert timeout.connect == 10
+    assert timeout.total == 120
