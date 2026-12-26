@@ -304,28 +304,25 @@ class InformedDeliveryCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         _LOGGER.debug("USPS Informed Delivery: polling %s address(es)", len(addresses))
         try:
             rows: list[dict[str, Any]] = []
-            for address in addresses:
-                rows.extend(await self._client.async_get_packages(address["zip11"]))
-        except InformedDeliveryTokenExpired:
-            # A data 401 may be only the five-minute access token expiring.
-            # Refresh exactly once under a lock; a 400 refresh failure is a
-            # dead rotated chain and correctly becomes interactive reauth.
             try:
+                for address in addresses:
+                    rows.extend(await self._client.async_get_packages(address["zip11"]))
+            except InformedDeliveryTokenExpired:
+                # A data 401 may be only the five-minute access token expiring.
+                # Refresh exactly once under a lock; a 400 refresh failure is a
+                # dead rotated chain and correctly becomes interactive reauth.
                 generation = self._client.refresh_generation
-                async with self._refresh_lock:
-                    if self._client.refresh_generation == generation:
-                        await self._async_renew()
+                try:
+                    async with self._refresh_lock:
+                        if self._client.refresh_generation == generation:
+                            await self._async_renew()
+                except USPSAuthError:
+                    raise
+                except USPSApiError as err:
+                    raise UpdateFailed(str(err), retry_after=err.retry_after) from err
                 rows = []
                 for address in addresses:
                     rows.extend(await self._client.async_get_packages(address["zip11"]))
-            except USPSAuthError as refresh_err:
-                raise ConfigEntryAuthFailed(
-                    "Informed Delivery requires reauthentication"
-                ) from refresh_err
-            except USPSApiError as refresh_err:
-                raise UpdateFailed(
-                    str(refresh_err), retry_after=refresh_err.retry_after
-                ) from refresh_err
         except USPSAuthError as err:
             raise ConfigEntryAuthFailed(
                 "Informed Delivery requires reauthentication"

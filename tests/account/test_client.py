@@ -210,6 +210,28 @@ async def test_temporary_inbox_failure_keeps_last_good_data(hass):
     assert await coordinator._async_update_data() == first
 
 
+async def test_inbox_error_after_a_renewal_keeps_last_good_data(hass):
+    entry = MagicMock(entry_id="entry", data={"addresses": [{"zip11": "12345678901"}]})
+    client = AsyncMock()
+    client.refresh_generation = 1
+    client.async_get_packages.side_effect = [
+        [
+            {
+                "trackingNumber": "9400",
+                "deliveryInfo": {"statusCategory": "Out for Delivery"},
+            }
+        ],
+        InformedDeliveryTokenExpired("expired"),
+        USPSApiError("HTTP 503", status_code=503),
+    ]
+    coordinator = InformedDeliveryCoordinator(hass, client, entry)
+    first = await coordinator._async_update_data()
+    assert first
+    with patch.object(hass.config_entries, "async_update_entry"):
+        assert await coordinator._async_update_data() == first
+    assert client.async_refresh.await_count == 1
+
+
 async def test_keepalive_starts_reauth_after_dead_refresh(hass):
     entry = MagicMock(entry_id="entry", data={"source": "informed_delivery"})
     client = MagicMock()
@@ -405,10 +427,12 @@ async def test_keepalive_stops_after_a_refused_chain(hass, freezer):
 
 
 async def test_keepalive_continues_after_an_unusable_answer(hass, freezer):
-    """Only HTTP 400 proves that the chain is gone."""
+    """It starts a reauth like HTTP 400 does, but does not stop the renewals."""
     usps = _FakeUsps(
         hass, freezer, outage=(600, 610), error=USPSAuthError("no token in the answer")
     )
+    await usps.run(hass, 900)
+    usps.entry.async_start_reauth.assert_called_once_with(hass)
     await usps.run(hass, 1300)
     assert usps.attempts == [0, 602, 1202]
 
@@ -443,6 +467,7 @@ async def test_keepalive_slows_down_once_the_chain_must_be_dead(hass, freezer, e
 
 async def _poll_with_an_expired_access_token(usps, hass):
     usps.entry.data = {"addresses": [{"zip11": "1"}]}
+    usps.coordinator._last_good = [{"barcode": "must not hide a renewal error"}]
     usps.client.refresh_generation = 0
     usps.client.async_get_packages = AsyncMock(
         side_effect=InformedDeliveryTokenExpired("expired")
