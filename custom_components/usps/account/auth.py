@@ -41,6 +41,11 @@ MAX_AUTO_ADVANCE = 12
 PUSH_APPROVAL_TIMEOUT_SECONDS = 10.0
 
 
+# The connection is given up early, because nothing has been sent yet. The answer
+# is not: USPS may already have rotated the token, and only the answer holds the
+# new one.
+REFRESH_TIMEOUT = aiohttp.ClientTimeout(total=120, connect=10)
+
 # USPS answers a bad password — and a bad verification code — with HTTP 200
 # and a "do you want to try again?" ConfirmationCallback, not a 401. Offering
 # that retry as a question just loops the journey, so it is an auth failure.
@@ -488,7 +493,9 @@ async def exchange_refresh_token(
         "refresh_token": refresh_token,
         "redirect_uri": REDIRECT_URI,
     }
-    async with session.post(f"{AM}/oauth2/access_token", data=payload) as response:
+    async with session.post(
+        f"{AM}/oauth2/access_token", data=payload, timeout=REFRESH_TIMEOUT
+    ) as response:
         _LOGGER.debug(
             "USPS Informed Delivery: POST /oauth2/access_token (refresh) -> HTTP %s",
             response.status,
@@ -501,7 +508,15 @@ async def exchange_refresh_token(
                 "Informed Delivery refresh chain expired", status_code=400
             )
         if response.status != 200:
-            raise USPSApiError(f"HTTP {response.status}", status_code=response.status)
+            try:
+                retry_after = min(int(response.headers.get("Retry-After", "")), 3600)
+            except ValueError:
+                retry_after = None
+            raise USPSApiError(
+                f"HTTP {response.status}",
+                status_code=response.status,
+                retry_after=retry_after,
+            )
         data = await _read_json(response, "/oauth2/access_token (refresh)")
     if (
         not isinstance(data, dict)

@@ -57,6 +57,16 @@ the current access token, discovers packages and mail from the addresses
 access token and fifteen-minute rotating refresh chain require a ten-minute
 runtime cadence;
 after a sufficiently long Home Assistant outage it must reauthenticate.
+A ten-minute cadence has no room for one lost renewal, so `_async_renew` also
+decides, for every caller, when to renew next. No answer: after 30 seconds, and
+closer together near the end of the chain's lifetime. An error from USPS, 429
+included: after four minutes or a longer numeric `Retry-After` (capped at an
+hour). No caller renews before that, and a poll that hit the error waits as long.
+For renewals this fixed wait is a deliberate exception to the exponential 429
+backoff under "Dynamic polling". After 15 minutes without a renewal: every ten
+minutes. HTTP 400: never, because only a new sign-in helps then.
+Only the connection has a short timeout. The answer carries the rotated token,
+so cutting that wait short can lose the chain.
 Every refresh persists **both** tokens, and setup renews the chain
 (`async_restore_session`) before the first poll: the stored access token is
 five minutes old at best, so a restart that polls on it leaves "expired or
