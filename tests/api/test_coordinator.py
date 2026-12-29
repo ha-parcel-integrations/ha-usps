@@ -88,6 +88,86 @@ async def test_per_code_failure_keeps_last_good_payload(hass):
     assert await coordinator._async_update_data() == first
 
 
+async def test_a_failed_first_fetch_keeps_the_parcel_and_the_polling(hass):
+    """A delivered parcel next to it must not let polling stop."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_PARCELS: [
+                {CONF_TRACKING_CODE: "9401"},
+                {CONF_TRACKING_CODE: "9400"},
+            ],
+            CONF_DELIVERED_FILTER_TYPE: "parcels",
+            CONF_DELIVERED_FILTER_AMOUNT: 100,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    async def _get(code):
+        if code == "9400":
+            raise USPSApiError("HTTP 500", status_code=500)
+        return {
+            "trackingNumber": code,
+            "statusCategory": "Accepted" if code == "9400" else "Delivered",
+            "trackingEvents": [],
+        }
+
+    client = MagicMock()
+    client.async_get_parcel = AsyncMock(side_effect=_get)
+    coordinator = USPSCoordinator(hass, client, entry)
+
+    # The second poll skips the delivered parcel, so every fetch in it fails.
+    for _ in range(2):
+        data = await coordinator._async_update_data()
+
+        assert [parcel["barcode"] for parcel in data] == ["9400"]
+        assert data[0]["status"] == ParcelStatus.UNKNOWN
+        assert coordinator.update_interval is not None
+
+
+async def test_a_failed_first_fetch_does_not_fake_a_delivery(hass):
+    """After a restart, a parcel delivered long ago may fail its first fetch."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_PARCELS: [
+                {CONF_TRACKING_CODE: "9400"},
+                {CONF_TRACKING_CODE: "9401"},
+            ],
+            CONF_DELIVERED_FILTER_TYPE: "parcels",
+            CONF_DELIVERED_FILTER_AMOUNT: 100,
+        },
+    )
+    entry.add_to_hass(hass)
+    failing = True
+
+    async def _get(code):
+        if failing and code == "9401":
+            raise USPSApiError("HTTP 500", status_code=500)
+        return {
+            "trackingNumber": code,
+            "statusCategory": "Accepted" if code == "9400" else "Delivered",
+            "trackingEvents": [],
+        }
+
+    client = MagicMock()
+    client.async_get_parcel = AsyncMock(side_effect=_get)
+    coordinator = USPSCoordinator(hass, client, entry)
+
+    fired = []
+    for suffix in ("parcel_registered", "parcel_status_changed", "parcel_delivered"):
+        hass.bus.async_listen(f"{DOMAIN}_{suffix}", lambda e: fired.append(e))
+
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+    failing = False
+    await coordinator._async_update_data()
+    await hass.async_block_till_done()
+
+    assert len(coordinator.delivered) == 1
+    assert fired == []
+
+
 async def test_delivery_transition_fires_only_delivered_event(hass):
     entry = MockConfigEntry(
         domain=DOMAIN, options={CONF_PARCELS: [{CONF_TRACKING_CODE: "9400"}]}
