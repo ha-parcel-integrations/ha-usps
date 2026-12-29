@@ -138,18 +138,23 @@ is forwarded **only** for an Informed Delivery entry (`INFORMED_DELIVERY_PLATFOR
 forwarding it for API Tracking sets up a platform that can never hold an
 entity, and leaks HA's image-token timer into the test suite.
 
-**The mail payload has never been seen from a real account.** Its field names
-come from two third-party readings that disagree in places, so `letters.py`
-treats everything as optional, never raises, and warns once per session —
-with the response's actual keys — whenever anything is missing or unknown.
-That logging is the feature: it is how a wrong field name reports itself from
-a user's log instead of showing an empty sensor. Decisions already taken from
-that disagreement: `mailpieceID == "singleBlueBox"` is USPS's no-mail
-placeholder and is skipped; `senderName`/`MID` on the piece win over
-`campaign.mailerName`; the response's own `date` wins over the requested one;
-`imageName` is read both on the piece and inside its image object. **Don't
-simplify any of these to one source's version** until a real capture settles
-it — see `carrier-research/usps/api/informed-delivery.md`.
+**The mail payload is confirmed on one real account only** (#29, three
+`MicsLetter` pieces). The other field names come from two third-party readings
+that disagree in places, so `letters.py` treats everything as optional, never
+raises, and warns once per session, with the response's actual keys, whenever
+anything needed is missing or a mailpiece key is unknown. That logging is the
+feature: it is how a wrong field name reports itself from a user's log instead
+of showing an empty sensor.
+- Confirmed: `imageName` sits inside the image object, and a campaign names its
+  company in `brandDisplayName` (there was no `mailerName`).
+- `MID` is the mailer number from the postal barcode, `serialNumber` its serial.
+  A numeric `MID` is never used as the sender.
+- `imagePosition` and `isReportedAsMissing` are known and stay in `raw` only.
+- Still from the readings: `mailpieceID == "singleBlueBox"` is USPS's no-mail
+  placeholder and is skipped; `senderName` wins over the campaign's name; the
+  response's own `date` wins over the requested one; `imageName` is also read
+  on the piece. **Don't drop any of these** until a real capture settles it —
+  see `carrier-research/usps/api/informed-delivery.md`.
 
 **`PseudoScan` is a USPS promotion, hidden only on request** (#23). USPS adds
 digital promotions to the daily feed with `pieceType: PseudoScan`: no address,

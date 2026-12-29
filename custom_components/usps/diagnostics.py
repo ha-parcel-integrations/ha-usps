@@ -91,8 +91,10 @@ TO_REDACT = {
     "image_name",
     "IMB",
     "MID",
+    "serialNumber",
     "senderName",
     "mailerName",
+    "brandDisplayName",
     "campaign_mailer",
     "campaign_url",
 }

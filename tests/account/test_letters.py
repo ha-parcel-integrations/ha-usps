@@ -57,17 +57,64 @@ def test_sender_prefers_the_mailpiece_field_over_the_campaign():
     assert letter["sender"] == "Example Bank"
 
 
-def test_sender_falls_back_to_mid_then_to_the_campaign():
-    [by_mid] = extract_mail_pieces(
-        {"mailpieces": [_piece(MID="9012345")]}, requested_date="2026-10-25"
+@pytest.mark.parametrize(
+    ("overrides", "sender"),
+    [
+        ({"MID": "Example Bank"}, "Example Bank"),
+        ({"MID": "901234"}, None),
+        ({"MID": ""}, None),
+        ({"campaign": {"mailerName": "Example Marketing"}}, "Example Marketing"),
+        (
+            {"MID": "901234", "campaign": {"brandDisplayName": "Example Brand "}},
+            "Example Brand",
+        ),
+    ],
+)
+def test_sender_falls_back_to_a_name_but_never_to_a_mailer_number(overrides, sender):
+    [letter] = extract_mail_pieces(
+        {"mailpieces": [_piece(**overrides)]}, requested_date="2026-10-25"
     )
-    assert by_mid["sender"] == "9012345"
+    assert letter["sender"] == sender
 
-    [by_campaign] = extract_mail_pieces(
-        {"mailpieces": [_piece(campaign={"mailerName": "Example Marketing"})]},
-        requested_date="2026-10-25",
-    )
-    assert by_campaign["sender"] == "Example Marketing"
+
+def test_a_real_mailpiece_is_read_without_warnings(caplog):
+    with caplog.at_level(logging.WARNING):
+        [letter] = extract_mail_pieces(
+            {
+                "mailpieces": [
+                    {
+                        "mailpieceID": "MP-7",
+                        "imagePosition": 1,
+                        "IMB": "0004090123412345678900000000000",
+                        "pieceType": "MicsLetter",
+                        "MID": "901234",
+                        "serialNumber": "123456789",
+                        "isReportedAsMissing": False,
+                        "image": {
+                            "imageWidth": 679,
+                            "imageHeight": 458,
+                            "imageName": "scan_7.jpg",
+                            "links": [
+                                {
+                                    "rel": ["mailPieceImages"],
+                                    "title": "Mail Piece Images",
+                                    "href": "/images/scan_7.jpg",
+                                }
+                            ],
+                        },
+                        "campaign": {
+                            "campaignID": "1",
+                            "brandDisplayName": "Example Brand ",
+                        },
+                    }
+                ]
+            },
+            requested_date="2026-12-28",
+        )
+    assert letter["sender"] == "Example Brand"
+    assert letter["campaign_mailer"] == "Example Brand"
+    assert letter["image_name"] == "scan_7"
+    assert not caplog.records
 
 
 def test_a_campaign_contributes_its_ride_along_and_replacement_image():
@@ -113,24 +160,22 @@ def test_the_no_mail_placeholder_is_not_a_letter(caplog):
     assert not caplog.records
 
 
-def test_image_name_is_also_read_from_inside_the_image_object(caplog):
-    with caplog.at_level(logging.WARNING):
-        [letter] = extract_mail_pieces(
-            {
-                "mailpieces": [
-                    {
-                        "mailpieceID": "MP-3",
-                        "image": {
-                            "imageName": "scan_3.JPEG",
-                            "links": [{"href": "/images/scan_3.jpg"}],
-                        },
-                    }
-                ]
-            },
-            requested_date="2026-10-25",
-        )
+def test_image_name_is_also_read_from_inside_the_image_object():
+    [letter] = extract_mail_pieces(
+        {
+            "mailpieces": [
+                {
+                    "mailpieceID": "MP-3",
+                    "image": {
+                        "imageName": "scan_3.JPEG",
+                        "links": [{"href": "/images/scan_3.jpg"}],
+                    },
+                }
+            ]
+        },
+        requested_date="2026-10-25",
+    )
     assert letter["image_name"] == "scan_3"
-    assert "inside its image object" in caplog.text
 
 
 def test_extra_fields_are_carried_through():

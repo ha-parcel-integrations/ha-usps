@@ -188,7 +188,7 @@ USPS sometimes adds its own promotions to the daily mail: an image with no addre
 
 **⋮ → Download diagnostics** includes the announced mail with every identifying value replaced by `**REDACTED**` — senders, mailpiece ids, barcodes and scan links all go. What stays is the shape of USPS's answer, which is exactly what an issue about missing mail needs, so it is safe to attach.
 
-> **This feed has not been confirmed against a real account yet.** If your letters sensor stays at 0 while [informeddelivery.usps.com](https://informeddelivery.usps.com) shows mail, turn on [debug logging](#debugging) — the integration writes an explicit warning describing what it received, and that warning is exactly what we need in an issue.
+> **Only part of this feed has been confirmed on real mail so far.** If your letters sensor stays at 0 while [informeddelivery.usps.com](https://informeddelivery.usps.com) shows mail, turn on [debug logging](#debugging) — the integration writes an explicit warning describing what it received, and that warning is exactly what we need in an issue.
 
 ## Parcel status reference
 

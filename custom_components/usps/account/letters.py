@@ -4,13 +4,10 @@ No I/O and no Home Assistant objects, like ``parcels.py`` next to it: letter
 mail has no tracking status and no canonical parcel shape, so it never passes
 through ``normalize_informed_delivery_parcel`` and lives here instead.
 
-**This feed has never been seen from this project's own account.** Its field
-names come from two independent third-party readings that disagree in places,
-so every value is optional, nothing raises, and anything unexpected logs once
-per Home Assistant session with enough detail to correct the parser from a
-user's log rather than from another guess. That logging is the feature, not
-noise — until a real response is confirmed it is the only way a wrong field
-name reports itself instead of showing an empty sensor.
+The field names started as two third-party readings that disagree in places,
+and only one real account's mail has confirmed part of them. So every value is
+optional, nothing raises, and anything unexpected logs once per Home Assistant
+session with enough detail to correct the parser from a user's log.
 """
 
 from __future__ import annotations
@@ -44,6 +41,9 @@ _KNOWN_PIECE_KEYS = frozenset(
         "MID",
         "pieceType",
         "IMB",
+        "serialNumber",
+        "imagePosition",
+        "isReportedAsMissing",
         "encryptedPath",
         "encryptedZIP11",
         "deliveryDate",
@@ -102,42 +102,41 @@ def _ride_along_url(campaign: dict[str, Any]) -> str | None:
 def _image_name(piece: dict[str, Any], image: Any) -> str | None:
     """Return the scan's name, extension stripped.
 
-    The two sources disagree about where this sits: on the mailpiece, or
-    inside its image object. Read both rather than pick a side.
+    Real mail carries it inside the image object; one third-party reading has
+    it on the mailpiece itself, so both are read.
     """
     raw = piece.get("imageName")
     if not raw and isinstance(image, dict):
         raw = image.get("imageName")
-        if raw:
-            _warn_once(
-                "image_name_nested",
-                "USPS Informed Delivery: a mailpiece carries 'imageName' inside "
-                "its image object rather than on the piece itself. Harmless — "
-                "both are read — but worth knowing. %s",
-                _REPORT,
-            )
     if not isinstance(raw, str) or not raw:
         return None
     return _IMAGE_SUFFIX.sub("", raw)
 
 
-def _sender(piece: dict[str, Any], campaign: dict[str, Any] | None) -> str | None:
-    """Return the sender, preferring the mailpiece's own field.
+def _text(value: Any) -> str | None:
+    """Return a stripped, non-empty string, or ``None``."""
+    return (value.strip() or None) if isinstance(value, str) else None
 
-    One source says a plain greyscale scan carries no structured sender and
-    only branded mail has one; the other reads ``senderName`` straight off the
-    mailpiece. A tester reports seeing both pieces with and without a sender,
-    which fits the second reading, so it wins and the campaign name is the
-    fallback.
+
+def _campaign_mailer(campaign: dict[str, Any] | None) -> str | None:
+    """Return the name of the company behind a campaign."""
+    if campaign is None:
+        return None
+    return _text(campaign.get("mailerName")) or _text(campaign.get("brandDisplayName"))
+
+
+def _sender(piece: dict[str, Any], campaign: dict[str, Any] | None) -> str | None:
+    """Return the sender's name, preferring the mailpiece's own field.
+
+    ``MID`` is the mailer number from the postal barcode, so digits there are
+    never a name.
     """
-    for value in (piece.get("senderName"), piece.get("MID")):
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    if campaign:
-        mailer = campaign.get("mailerName")
-        if isinstance(mailer, str) and mailer.strip():
-            return mailer.strip()
-    return None
+    if sender := _text(piece.get("senderName")):
+        return sender
+    mid = _text(piece.get("MID"))
+    if mid and not mid.isdigit():
+        return mid
+    return _campaign_mailer(campaign)
 
 
 def _parse_piece(piece: dict[str, Any], *, date: str | None) -> dict[str, Any] | None:
@@ -194,7 +193,7 @@ def _parse_piece(piece: dict[str, Any], *, date: str | None) -> dict[str, Any] |
         "image_name": _image_name(piece, raw_image),
         "piece_type": piece.get("pieceType") or None,
         "barcode": piece.get("IMB") or None,
-        "campaign_mailer": campaign.get("mailerName") if campaign else None,
+        "campaign_mailer": _campaign_mailer(campaign),
         "campaign_url": _ride_along_url(campaign) if campaign else None,
         # The full record, like every parcel's ``raw``. Diagnostics redacts it.
         "raw": piece,
