@@ -287,7 +287,7 @@ class USPSConfigFlow(ConfigFlow, domain=DOMAIN):
         retained (it still mints the token in :meth:`LoginJourney.finish`),
         but the config-flow steps that drove its MFA challenges are gone from
         the UI. Restoring the automatic sign-in, if USPS lifts the gate, means
-        bringing those steps back from git. See this repo's ``CLAUDE.md``.
+        bringing those steps back from git. See this repo's ``AGENTS.md``.
         """
         errors: dict[str, str] = {}
         reauth = getattr(self, "_reauth_source", None) == SOURCE_INFORMED_DELIVERY

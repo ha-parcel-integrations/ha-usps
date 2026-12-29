@@ -1,4 +1,4 @@
-"""Tests for the dynamic, status-driven polling algorithm (CLAUDE.md).
+"""Tests for the dynamic, status-driven polling algorithm (AGENTS.md).
 
 Pure-function tests for the tiering/scheduling helpers, plus a few
 integration checks that ``_async_update_data`` actually wires them up (the
